@@ -1,0 +1,15 @@
+{
+  "name": "Informe Diario de Obra — PPAP La Ayurá",
+  "short_name": "Informe Obra",
+  "description": "Supervisión de campo · Modernización PPAP La Ayurá — Fase I · EPM",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F5F1",
+  "theme_color": "#007934",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
