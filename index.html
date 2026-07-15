@@ -285,6 +285,11 @@ nav button.active{color:var(--epm)}
     <p class="hint" style="margin-top:0">Los informes quedan agrupados por semana. Genera el PDF diario con 📄, o el <b>Balance semanal</b> (valor agregado) con 📊.</p>
     <div id="histList"></div>
   </div>
+  <div class="card">
+    <h2>🗑 Papelera</h2>
+    <p class="hint" style="margin-top:0">Los informes eliminados quedan aquí 30 días antes de borrarse para siempre. Puedes restaurarlos cuando quieras.</p>
+    <div id="papeleraList"></div>
+  </div>
 </section>
 </main>
 
@@ -735,7 +740,7 @@ function detalleFrente(fr, di, rep){
     +'<div class="card"><h2>Personal en campo · Recorrido '+(recActivo+1)+'</h2>'+persHtml+'</div>'
 
     +'<div class="card"><h2>Fotos del recorrido ('+r.fotos.length+'/'+MAX_FOTOS_REC+')</h2>'
-    +'<input type="file" id="'+fid(fr,"file"+recActivo)+'" class="file-hide" accept="image/*" capture="environment" multiple onchange="addFotosRec(\''+frq+'\','+recActivo+',this)">'
+    +'<input type="file" id="'+fid(fr,"file"+recActivo)+'" class="file-hide" accept="image/*" multiple onchange="addFotosRec(\''+frq+'\','+recActivo+',this)">'
     +(fotosLlenas?'<p class="hint" style="margin-top:0">Máximo '+MAX_FOTOS_REC+' fotos por recorrido.</p>'
       :'<button class="btn btn-lime btn-block" style="margin-top:0" onclick="document.getElementById(\''+fid(fr,"file"+recActivo)+'\').click()">📷 Tomar / agregar fotos</button>')
     +'<div class="fotos-grid" id="'+fid(fr,"grid"+recActivo)+'"></div></div>';
@@ -842,7 +847,9 @@ function reabrirConsulta(fr,id){ const c=frenteRec(fr).consultas.find(x=>x.id===
 function delConsulta(fr,id){ const rec=frenteRec(fr); rec.consultas=rec.consultas.filter(x=>x.id!==id); save(LS.reps,reps); renderInforme(); }
 
 function quitarFrente(fr){
-  if(!confirm("¿Limpiar el registro del frente "+fr+" en este informe? Las fotos también se eliminarán.")) return;
+  const txt=prompt("Vas a borrar TODO el registro de \""+fr+"\" en este informe (fotos, descripciones, personal). Esto NO tiene deshacer.\n\nEscribe BORRAR para confirmar:");
+  if(txt===null) return;
+  if(txt.trim().toUpperCase()!=="BORRAR"){ toast("No escribiste BORRAR — no se eliminó nada"); return; }
   const rec=getReport().frentes[fr];
   if(rec && rec.recs) rec.recs.forEach(r=>r.fotos.forEach(id=>idb.del(id)));
   delete getReport().frentes[fr]; save(LS.reps,reps); openFrente=null; renderInforme(); renderInicio();
@@ -1081,6 +1088,21 @@ function renderInicio(){
   $("inicioAviso").innerHTML = semanalCubre(todayStr()) ? "" : '<div class="banner banner-warn" style="margin-top:12px">No hay programación semanal cargada para esta semana. Cárgala para el cruce de cumplimiento.</div>';
 }
 
+
+/* Guarda/comparte el PDF: en móvil usa el menú nativo (Compartir / Guardar en Archivos),
+   evitando que Safari lo abra flotando sin dejarlo en ningún lado. En desktop descarga normal. */
+async function guardarPDF(doc, filename){
+  try{
+    const blob = doc.output("blob");
+    const file = new File([blob], filename, { type: "application/pdf" });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      await navigator.share({ files:[file], title: filename });
+      toast("Elige dónde guardar el PDF ✔");
+      return;
+    }
+  }catch(e){ /* si el usuario cancela el share, seguimos con descarga normal */ if(e && e.name==="AbortError") return; }
+  doc.save(filename);
+}
 /* ============ PDF ============ */
 function generarPDF(fecha){
   if(fecha===undefined||fecha===null){ fecha=curFecha; saveReport(false); }
@@ -1326,7 +1348,7 @@ async function buildPDF(rep){
   }
 
   footer();
-  doc.save("Informe_Diario_"+((sem&&sem.obra)?sem.obra.replace(/\s+/g,""):"Obra85")+"_"+rep.fecha+".pdf");
+  await guardarPDF(doc,"Informe_Diario_"+((sem&&sem.obra)?sem.obra.replace(/\s+/g,""):"Obra85")+"_"+rep.fecha+".pdf");
   toast("PDF generado ✔");
 }
 
@@ -1576,22 +1598,74 @@ async function buildBalance(mo){
   bullets(lecciones,9.2);
 
   footer();
-  doc.save("Balance_Semanal_"+nsem+"_"+mo+".pdf");
+  await guardarPDF(doc,"Balance_Semanal_"+nsem+"_"+mo+".pdf");
   toast("Balance semanal generado ✔");
 }
 
 function abrirInforme(f){ curFecha=f; openFrente=null; renderInforme(); showTab("tab-informe"); }
+
+/* ============ PAPELERA (borrado seguro con deshacer) ============ */
+let papelera = load("idc_papelera", {}); // { fecha: {report, deletedAt} }
+let _undoTimer=null;
+function purgarPapelera(){
+  const LIMITE = 30*24*3600e3; // 30 días
+  let cambio=false;
+  Object.keys(papelera).forEach(f=>{ if(Date.now()-papelera[f].deletedAt>LIMITE){ delete papelera[f]; cambio=true; } });
+  if(cambio) save("idc_papelera",papelera);
+}
 function borrarInforme(f){
-  if(!confirm("¿Eliminar el informe del "+f+"? Se borran también sus fotos.")) return;
-  Object.values(reps[f].frentes).forEach(rec=>{ if(rec.recs) rec.recs.forEach(r=>r.fotos.forEach(id=>idb.del(id))); else if(rec.fotos) rec.fotos.forEach(id=>idb.del(id)); });
-  delete reps[f]; save(LS.reps,reps); renderHist(); renderInicio(); if(curFecha===f){ openFrente=null; renderInforme(); }
+  const txt=prompt("Vas a eliminar el informe del "+fmtCorta(parseDateLocal(f))+".\n\nEscribe BORRAR (en mayúsculas) para confirmar:");
+  if(txt===null) return; // canceló
+  if(txt.trim().toUpperCase()!=="BORRAR"){ toast("No escribiste BORRAR — no se eliminó nada"); return; }
+  papelera[f] = { report: reps[f], deletedAt: Date.now() };
+  save("idc_papelera", papelera);
+  delete reps[f]; save(LS.reps,reps); renderHist(); renderInicio(); if(curFecha===f){ openFrente=null; curFecha=todayStr(); renderInforme(); }
+  mostrarUndo(f);
+}
+function mostrarUndo(f){
+  const t=$("toast");
+  t.innerHTML = 'Informe del '+fmtCorta(parseDateLocal(f))+' eliminado. <button id="btnUndo" style="margin-left:8px;background:#fff;color:var(--ink);border:none;border-radius:99px;padding:4px 12px;font-weight:bold;font-size:12.5px">Deshacer</button>';
+  t.classList.add("show");
+  $("btnUndo").onclick=()=>{ restaurarPapelera(f); t.classList.remove("show"); };
+  clearTimeout(_undoTimer);
+  _undoTimer=setTimeout(()=>{ t.classList.remove("show"); t.innerHTML=""; },8000);
+}
+function restaurarPapelera(f){
+  const item=papelera[f]; if(!item) return;
+  reps[f]=item.report; save(LS.reps,reps);
+  delete papelera[f]; save("idc_papelera",papelera);
+  renderHist(); renderInicio(); renderPapelera();
+  toast("Informe del "+fmtCorta(parseDateLocal(f))+" restaurado ✔");
+}
+function borrarDefinitivo(f){
+  if(!confirm("Esto elimina el informe del "+f+" para siempre, incluidas sus fotos. ¿Continuar?")) return;
+  const item=papelera[f];
+  if(item) Object.values(item.report.frentes||{}).forEach(rec=>{
+    if(rec.recs) rec.recs.forEach(r=>(r.fotos||[]).forEach(id=>idb.del(id)));
+    else if(rec.fotos) rec.fotos.forEach(id=>idb.del(id));
+  });
+  delete papelera[f]; save("idc_papelera",papelera); renderPapelera();
+  toast("Eliminado definitivamente");
+}
+function renderPapelera(){
+  const el=$("papeleraList"); if(!el) return;
+  purgarPapelera();
+  const fechas=Object.keys(papelera).sort().reverse();
+  if(!fechas.length){ el.innerHTML='<p class="hint">La papelera está vacía.</p>'; return; }
+  el.innerHTML = fechas.map(f=>{
+    const dias=Math.max(0,30-Math.floor((Date.now()-papelera[f].deletedAt)/86400e3));
+    return '<div class="act-row"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+      +'<div><b>'+esc(fmtFecha(f))+'</b><div class="act-meta">Se borra definitivo en '+dias+' día(s)</div></div>'
+      +'<div style="display:flex;gap:6px"><button class="btn btn-primary" style="padding:8px 10px" onclick="restaurarPapelera(\''+f+'\')">↺ Restaurar</button>'
+      +'<button class="btn btn-danger" style="padding:8px 10px" onclick="borrarDefinitivo(\''+f+'\')">🗑</button></div></div></div>';
+  }).join("");
 }
 
 /* ============ NAV / INIT ============ */
 function showTab(id){
   document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.id===id));
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.tab===id));
-  if(id==="tab-pdf") renderHist();
+  if(id==="tab-pdf"){ renderHist(); renderPapelera(); }
   if(id==="tab-inicio") renderInicio();
   window.scrollTo(0,0);
 }
